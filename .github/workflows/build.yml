@@ -1,0 +1,45 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Unzip"]
+    types: [completed]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Get Godot
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/4.3-stable
+          wget -q $base/Godot_v4.3-stable_linux.x86_64.zip $base/Godot_v4.3-stable_export_templates.tpz
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip -d $HOME/godot
+          mkdir -p $HOME/.local/share/godot/export_templates
+          unzip -q Godot_v4.3-stable_export_templates.tpz -d $HOME/tpl
+          mv $HOME/tpl/templates $HOME/.local/share/godot/export_templates/4.3.stable
+          rm Godot_v4.3-stable_*
+      - name: Setup Android
+        run: |
+          keytool -genkeypair -keyalg RSA -alias androiddebugkey -keypass android -storepass android -dname "CN=Debug" -validity 9999 -keystore $HOME/debug.keystore
+          mkdir -p $HOME/.config/godot
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/debug.keystore" > $HOME/.config/godot/editor_settings-4.3.tres
+      - name: Check game for errors
+        run: |
+          G=$HOME/godot/Godot_v4.3-stable_linux.x86_64
+          $G --headless --import > import.log 2>&1 || true
+          timeout 300 $G --headless --fixed-fps 30 --quit-after 900 -- --smoke > run.log 2>&1 || true
+          cat import.log run.log
+          if grep -E "SCRIPT ERROR|Parse Error|SHADER ERROR" import.log run.log; then exit 1; fi
+      - name: Export APK
+        run: |
+          mkdir -p build
+          $HOME/godot/Godot_v4.3-stable_linux.x86_64 --headless --export-debug Android build/NoorZone.apk
+          test -f build/NoorZone.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoorZone
+          path: build/NoorZone.apk
